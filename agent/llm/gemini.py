@@ -104,7 +104,7 @@ class GeminiClient(LLMClient):
 
         self._genai = genai
         self._client = genai.Client(api_key=api_key)
-        self._model = model or os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+        self._model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
         self._request_delay_s = request_delay_s
         self._max_retries = max_retries
         self._last_request_at: float = 0.0
