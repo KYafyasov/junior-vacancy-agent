@@ -18,6 +18,7 @@ from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from agent.filters import deduplicate, prefilter
 from agent.llm.base import LLMClient, LLMError
+from agent.llm.cache import CachedLLMClient
 from agent.llm.mock import MockLLMClient
 from agent.loader import load_criteria, load_vacancies
 from agent.logger import setup_logging
@@ -37,6 +38,7 @@ def run(
     output: Path = typer.Option(Path("reports/report.md"), "--output", "-o", help="Куда сохранить отчёт"),
     top: int = typer.Option(5, "--top", "-n", help="Сколько вакансий показать в топе"),
     use_mock: bool = typer.Option(False, "--mock", help="Использовать mock-LLM (без API-ключа)"),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Не использовать кэш LLM-ответов"),
     log_file: Path = typer.Option(Path("reports/run.log"), "--log-file", help="Файл лога"),
 ) -> None:
     """Запустить полный пайплайн и сохранить Markdown-отчёт."""
@@ -56,6 +58,8 @@ def run(
     passed, rejected = prefilter(unique, crit)
 
     client = _make_client(use_mock)
+    if not no_cache:
+        client = CachedLLMClient(client)
 
     ranked = []
     if passed:
@@ -90,6 +94,9 @@ def run(
     write_report(md, output)
 
     console.print(f"\n[green]✓[/] Отчёт сохранён: [bold]{output}[/]")
+    if isinstance(client, CachedLLMClient):
+        s = client.stats
+        console.print(f"  кэш: {s['hits']} hits, {s['misses']} misses")
     _print_summary(ctx, ranked, top)
 
 
