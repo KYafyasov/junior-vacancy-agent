@@ -13,6 +13,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from agent.criteria_parser import parse_frontmatter
 from agent.models import Criteria, Vacancy
 
 log = logging.getLogger(__name__)
@@ -76,10 +77,17 @@ def _read_json(path: Path) -> list[dict]:
 
 
 def load_criteria(path: Path) -> Criteria:
-    """Загрузить criteria.md. Сейчас возвращает дефолтные пороги + сырой текст для LLM."""
+    """Загрузить criteria.md.
+
+    Если в начале файла есть YAML-frontmatter `---...---`, оттуда читаются
+    параметры пре-фильтра (target_grades, locations_allowed, max_age_days).
+    Иначе используются дефолты модели Criteria. LLM получает весь raw_text.
+    """
     if not path.exists():
         raise FileNotFoundError(f"Файл критериев не найден: {path}")
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         raise ValueError(f"Файл критериев пустой: {path}")
-    return Criteria(raw_text=text)
+
+    overrides = parse_frontmatter(text)
+    return Criteria(raw_text=text, **overrides)
