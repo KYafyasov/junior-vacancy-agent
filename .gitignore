@@ -18,6 +18,9 @@ env/
 .env
 *.key
 
+# LLM cache
+.cache/
+
 # Generated reports and logs
 reports/*.md
 reports/*.log
