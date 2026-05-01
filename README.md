@@ -62,25 +62,40 @@ make demo
 
 ```bash
 make test
-# 44 passed
+# 58 passed
+```
+
+### Кэш LLM
+
+При первом прогоне ответы Gemini сохраняются в `.cache/llm_cache.json` по ключу
+`sha256(model + url + description + requirements + criteria_text)`. На втором
+запуске на тех же данных LLM не вызывается — отчёт собирается мгновенно.
+Инвалидация автоматическая: меняется любая компонента ключа → новый запрос.
+
+Принудительный сброс — флагом `--no-cache`:
+
+```bash
+.venv/bin/python -m agent.cli run -v data/vacancies.csv -c data/criteria.md --no-cache
 ```
 
 ## Структура проекта
 
 ```
 junior-vacancy-agent/
-├── agent/              # Исходники
-│   ├── cli.py          # Точка входа CLI
-│   ├── models.py       # Pydantic-модели вакансии / результата
-│   ├── loader.py       # Загрузка CSV/JSON, валидация
-│   ├── filters.py      # Дедуп + детерминированный пре-фильтр
-│   ├── ranker.py       # Оркестрация LLM-ранжирования
-│   ├── report.py       # Генерация Markdown
-│   ├── logger.py       # Структурное логирование
-│   └── llm/            # Абстракция LLM-провайдеров
-│       ├── base.py
-│       ├── gemini.py
-│       └── mock.py
+├── agent/                  # Исходники
+│   ├── cli.py              # Точка входа CLI
+│   ├── models.py           # Pydantic-модели вакансии / результата
+│   ├── loader.py           # Загрузка CSV/JSON, валидация
+│   ├── criteria_parser.py  # YAML-frontmatter парсер для criteria.md
+│   ├── filters.py          # Дедуп + детерминированный пре-фильтр
+│   ├── ranker.py           # Оркестрация LLM-ранжирования
+│   ├── report.py           # Генерация Markdown
+│   ├── logger.py           # Структурное логирование
+│   └── llm/                # Абстракция LLM-провайдеров
+│       ├── base.py         # Protocol LLMClient
+│       ├── gemini.py       # Реальный Google Gemini
+│       ├── mock.py         # Детерминированный mock
+│       └── cache.py        # CachedLLMClient — декоратор-кэш
 ├── data/               # Входные данные (вакансии, критерии)
 ├── tests/              # Pytest
 ├── reports/            # Генерируемые отчёты + логи
@@ -108,7 +123,9 @@ junior-vacancy-agent/
 **Надёжность.** Mock-клиент работает без ключа (для воспроизводимости ревьюером).
 Сбой одного LLM-вызова не роняет отчёт — вакансия получает score=0 + red_flag.
 Битые строки во входных данных перечислены отдельным разделом отчёта.
-Покрытие тестами: 44 теста (loader, filters, ranker, report).
+LLM-ответы кэшируются на диск (повторный запуск — мгновенный, без вызовов API).
+Покрытие тестами: 58 тестов (loader, filters, ranker, report, cache, criteria parser).
+CI: GitHub Actions гоняет тесты + smoke-test полного пайплайна на каждый push.
 
 **Что было сложнее всего.** (1) Не пере-инженерить: соблазн добавить фреймворк
 для агентов, БД, retry-policy через Tenacity и т.д. — ушёл бы день, ценности бы
