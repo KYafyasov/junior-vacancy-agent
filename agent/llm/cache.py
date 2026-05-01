@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 
 from agent.llm.base import LLMClient
-from agent.models import Criteria, LLMScore, Vacancy
+from agent.models import Criteria, LLMScore, RankedVacancy, Strategy, Vacancy
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,34 @@ class CachedLLMClient(LLMClient):
     @property
     def stats(self) -> dict[str, int]:
         return {"hits": self._hits, "misses": self._misses}
+
+    def recommend_strategy(
+        self, top: list[RankedVacancy], criteria: Criteria
+    ) -> Strategy:
+        """Кэшируем стратегию по хешу top_ids + criteria."""
+        if not hasattr(self._inner, "recommend_strategy"):
+            raise AttributeError(f"inner client {self._inner.name} не поддерживает recommend_strategy")
+        key = self._strategy_key(top, criteria)
+        if key in self._store:
+            self._hits += 1
+            return Strategy(**self._store[key])
+        self._misses += 1
+        strategy = self._inner.recommend_strategy(top, criteria)
+        self._store[key] = strategy.model_dump()
+        self._save()
+        return strategy
+
+    def _strategy_key(self, top: list[RankedVacancy], c: Criteria) -> str:
+        h = hashlib.sha256()
+        h.update(b"strategy\0")
+        h.update(self._model_sig.encode())
+        h.update(b"\0")
+        for r in top:
+            h.update(f"{r.vacancy.id}:{r.score.score}".encode())
+            h.update(b"|")
+        h.update(b"\0")
+        h.update(c.raw_text.encode())
+        return h.hexdigest()
 
     def _make_key(self, v: Vacancy, c: Criteria) -> str:
         h = hashlib.sha256()

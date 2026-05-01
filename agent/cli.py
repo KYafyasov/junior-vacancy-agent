@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
+from agent.advisor import recommend_strategy
 from agent.filters import deduplicate, prefilter
 from agent.llm.base import LLMClient, LLMError
 from agent.llm.cache import CachedLLMClient
@@ -76,6 +77,11 @@ def run(
 
             ranked = rank_vacancies(passed, crit, client, progress_cb=cb)
 
+    strategy = None
+    if len(ranked) >= 2:
+        with console.status("Генерирую стратегию отклика..."):
+            strategy = recommend_strategy(ranked, crit, client, top_n=top)
+
     ctx = ReportContext(
         source_file=str(vacancies),
         criteria_file=str(criteria),
@@ -90,7 +96,7 @@ def run(
         load_errors=load_result.errors,
     )
 
-    md = build_report(ranked, rejected, ctx, top_n=top)
+    md = build_report(ranked, rejected, ctx, top_n=top, strategy=strategy)
     write_report(md, output)
 
     console.print(f"\n[green]✓[/] Отчёт сохранён: [bold]{output}[/]")

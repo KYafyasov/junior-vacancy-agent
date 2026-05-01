@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from agent.llm.base import LLMClient
-from agent.models import Criteria, LLMScore, Vacancy
+from agent.models import Criteria, LLMScore, RankedVacancy, Strategy, Vacancy
 
 
 # Маркеры «фейкового джуна»: junior/intern в названии, но требования senior-уровня.
@@ -132,6 +132,30 @@ class MockLLMClient(LLMClient):
         if score >= 55:
             return "match"
         return "weak_match"
+
+    def recommend_strategy(
+        self, top: list[RankedVacancy], criteria: Criteria
+    ) -> Strategy:
+        """Mock-стратегия: используем score-порядок, генерируем разумный текст."""
+        ids = [r.vacancy.id for r in top]
+        first = top[0]
+        companies = {r.vacancy.company for r in top}
+        remote_count = sum(1 for r in top if "удал" in r.vacancy.location.lower())
+
+        portfolio = (
+            f"В шортлисте {len(companies)} разных компаний, "
+            f"из них {remote_count} с удалёнкой — выборка диверсифицирована."
+        )
+        return Strategy(
+            headline=f"Откликнись первым в {first.vacancy.company} — это лучший матч по score ({first.score.score}/100).",
+            priority_order=ids,
+            reasoning=(
+                "Порядок совпадает со score: высокий балл = высокое соответствие "
+                "стеку и грейду, нет красных флагов. Если первая компания не ответит "
+                "за неделю — переходим ко второй."
+            ),
+            portfolio_note=portfolio,
+        )
 
     @staticmethod
     def _summary(

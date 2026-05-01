@@ -13,7 +13,7 @@ import os
 import time
 
 from agent.llm.base import LLMClient, LLMError
-from agent.models import Criteria, LLMScore, Vacancy
+from agent.models import Criteria, LLMScore, RankedVacancy, Strategy, Vacancy
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,49 @@ _RESPONSE_SCHEMA = {
     },
     "required": ["score", "summary", "pros", "cons", "red_flags", "verdict"],
 }
+
+
+_STRATEGY_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "headline": {"type": "STRING", "description": "1 предложение — главная рекомендация"},
+        "priority_order": {
+            "type": "ARRAY",
+            "items": {"type": "STRING"},
+            "description": "ID вакансий в порядке отклика (может отличаться от порядка score)",
+        },
+        "reasoning": {"type": "STRING", "description": "Почему именно такой порядок"},
+        "portfolio_note": {"type": "STRING", "description": "Как варианты дополняют друг друга"},
+    },
+    "required": ["headline", "priority_order", "reasoning", "portfolio_note"],
+}
+
+
+_STRATEGY_PROMPT = """Ты — карьерный консультант. Кандидат уже получил топ-N вакансий
+с индивидуальными оценками. Теперь дай СТРАТЕГИЧЕСКИЙ совет по shortlist'у.
+
+# Критерии кандидата
+
+{criteria}
+
+# Shortlist (отсортирован по индивидуальному score, но ты можешь предложить другой порядок отклика)
+
+```json
+{top_json}
+```
+
+# Задача
+
+1. priority_order: верни id вакансий в РЕКОМЕНДУЕМОМ порядке отклика.
+   Это не обязательно тот же порядок, что и score! Учти:
+   - Скорость найма (стажировки часто оформляют быстрее, junior дольше);
+   - Риск: вакансия с red_flags может занять время на проверку — отклик первым рискован;
+   - Диверсификация: разные компании/форматы выгоднее, чем 5 раз подать в один Яндекс.
+2. headline: одна фраза — главная рекомендация (что делать ПЕРВЫМ ДЕЛОМ).
+3. reasoning: 2-4 предложения — почему такой порядок.
+4. portfolio_note: 1-2 предложения — как варианты дополняют друг друга.
+
+Возвращай только JSON по схеме."""
 
 
 _PROMPT_TEMPLATE = """Ты — карьерный консультант. Оцени, подходит ли вакансия кандидату.
@@ -150,6 +193,60 @@ class GeminiClient(LLMClient):
         if elapsed < self._request_delay_s:
             time.sleep(self._request_delay_s - elapsed)
         self._last_request_at = time.monotonic()
+
+    def recommend_strategy(
+        self, top: list[RankedVacancy], criteria: Criteria
+    ) -> Strategy:
+        """Второй проход: LLM смотрит на shortlist комплексно и даёт стратегию."""
+        self._respect_rate_limit()
+        from google.genai import types  # type: ignore
+
+        items = [
+            {
+                "id": r.vacancy.id,
+                "title": r.vacancy.title,
+                "company": r.vacancy.company,
+                "location": r.vacancy.location,
+                "salary": r.vacancy.salary,
+                "score": r.score.score,
+                "verdict": r.score.verdict,
+                "summary": r.score.summary,
+                "pros": r.score.pros,
+                "cons": r.score.cons,
+                "red_flags": r.score.red_flags,
+            }
+            for r in top
+        ]
+        prompt = _STRATEGY_PROMPT.format(
+            criteria=criteria.raw_text,
+            top_json=json.dumps(items, ensure_ascii=False, indent=2),
+        )
+        config = types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=_STRATEGY_SCHEMA,
+            temperature=0.3,
+        )
+
+        last_err: Exception | None = None
+        for attempt in range(1, self._max_retries + 1):
+            try:
+                resp = self._client.models.generate_content(
+                    model=self._model, contents=prompt, config=config
+                )
+                if not resp.text:
+                    raise LLMError("пустой ответ Gemini на стратегию")
+                data = json.loads(resp.text)
+                return Strategy(**data)
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                wait = 2 ** attempt
+                log.warning(
+                    "Gemini strategy попытка %d/%d упала (%s), пауза %ds",
+                    attempt, self._max_retries, type(e).__name__, wait,
+                )
+                time.sleep(wait)
+
+        raise LLMError(f"Gemini strategy не ответил после {self._max_retries} попыток: {last_err}")
 
     @staticmethod
     def _vacancy_to_dict(v: Vacancy) -> dict:

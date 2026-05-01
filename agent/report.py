@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from agent.models import RankedVacancy, RejectedVacancy
+from agent.models import RankedVacancy, RejectedVacancy, Strategy
 
 
 @dataclass
@@ -44,17 +44,42 @@ def build_report(
     ctx: ReportContext,
     *,
     top_n: int = 5,
+    strategy: Strategy | None = None,
 ) -> str:
     """Собрать Markdown-отчёт по результатам ранжирования."""
     parts = [
         _header(ctx),
         _pipeline_summary(ctx),
+        _strategy_section(strategy, ranked),
         _top_section(ranked, top_n),
         _all_table(ranked),
         _rejected_section(rejected),
         _broken_section(ctx.load_errors),
     ]
     return "\n\n".join(p for p in parts if p)
+
+
+def _strategy_section(strategy: Strategy | None, ranked: list[RankedVacancy]) -> str:
+    if strategy is None:
+        return ""
+    by_id = {r.vacancy.id: r.vacancy for r in ranked}
+    lines = [
+        "## Стратегия отклика",
+        "",
+        f"**{strategy.headline}**",
+        "",
+        "**Порядок отклика:**",
+    ]
+    for i, vid in enumerate(strategy.priority_order, start=1):
+        v = by_id.get(vid)
+        if v:
+            lines.append(f"{i}. **{v.title}** — {v.company}")
+        else:
+            lines.append(f"{i}. (id {vid} не найден в ранжировании)")
+    lines += ["", f"**Обоснование:** {strategy.reasoning}"]
+    if strategy.portfolio_note:
+        lines += ["", f"**Про портфель откликов:** {strategy.portfolio_note}"]
+    return "\n".join(lines)
 
 
 def _header(ctx: ReportContext) -> str:

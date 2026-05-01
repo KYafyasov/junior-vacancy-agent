@@ -94,3 +94,22 @@ class RejectedVacancy(BaseModel):
 
     vacancy: Vacancy
     reason: str
+
+
+class Strategy(BaseModel):
+    """Мета-результат второго прохода LLM по топ-N: что делать кандидату.
+
+    Этот шаг отличает наш агент от «просто LLM-классификатора»: после
+    независимой оценки каждой вакансии LLM ещё раз смотрит на топ
+    КОМПЛЕКСНО и даёт прикладной совет — что откликать первым и почему.
+    """
+
+    headline: str = Field(description="1 предложение — главная рекомендация")
+    priority_order: list[str] = Field(
+        description="ID вакансий в рекомендуемом порядке отклика (может отличаться от порядка score)"
+    )
+    reasoning: str = Field(description="Почему именно такой порядок и стратегия")
+    portfolio_note: str = Field(
+        default="",
+        description="Как варианты дополняют друг друга (диверсификация по компаниям/формату)",
+    )
